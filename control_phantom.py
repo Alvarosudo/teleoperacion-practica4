@@ -23,6 +23,7 @@ import tf2_ros
 GRIPPER_MAX_POSITION = 0.7
 GRIPPER_MIN_COMMAND = 0.05
 GRIPPER_MAX_COMMAND = 0.95
+GRIPPER_PAD_FRAMES = ("left_inner_finger_pad", "right_inner_finger_pad")
 KEYBOARD_TRANSLATION = ((pygame.K_a, pygame.K_d), (pygame.K_s, pygame.K_w), (pygame.K_q, pygame.K_e))
 KEYBOARD_ROTATION = ((pygame.K_j, pygame.K_l), (pygame.K_k, pygame.K_i), (pygame.K_u, pygame.K_m))
 
@@ -235,6 +236,7 @@ class PhantomKinovaTeleop(Node):
 
         self.robot_position = None
         self.robot_orientation = None
+        self.grasp_position = None
         self.robot_orientation_reference = None
         self.robot_pose_stamp = None
         self.robot_pose_time = None
@@ -416,6 +418,7 @@ class PhantomKinovaTeleop(Node):
 
             self.robot_position = (t.x, t.y, t.z)
             self.robot_orientation = q_normalize((q.x, q.y, q.z, q.w))
+            self.grasp_position = self.get_grasp_position(Time.from_msg(transform.header.stamp))
             return True
 
         except (tf2_ros.TransformException, ValueError) as exc:
@@ -427,6 +430,18 @@ class PhantomKinovaTeleop(Node):
                 )
                 self.last_tf_warning = now
             return False
+
+    def get_grasp_position(self, stamp):
+        # Los marcos del URDF están centrados en las dos almohadillas simétricas.
+        try:
+            left, right = (
+                self.tf_buffer.lookup_transform(self.robot_base_frame, frame, stamp).transform.translation
+                for frame in GRIPPER_PAD_FRAMES
+            )
+        except tf2_ros.TransformException:
+            return None
+
+        return ((left.x + right.x) / 2, (left.y + right.y) / 2, (left.z + right.z) / 2)
 
     def calibrate(self):
         """
@@ -631,8 +646,8 @@ class PhantomKinovaTeleop(Node):
             pygame.draw.rect(self.screen, color, (px, py, size * scale_x, size * scale_y), 2)
             label_y = py - 17 - 16 * (index % 2) if side else py + 4
             self.text(name, px + 3, label_y, color, small=True)
-        if self.robot_ready:
-            x, y, z = self.robot_position
+        if self.robot_ready and self.grasp_position is not None:
+            x, y, z = self.grasp_position
             px, py = point(x, z if side else y)
             area = pygame.Rect(left + 8, top + 38, width - 16, height - 46)
             pygame.draw.circle(self.screen, (240, 245, 255),
@@ -661,7 +676,7 @@ class PhantomKinovaTeleop(Node):
             self.text(hint, 24, 109)
         else:
             vector("PHANTOM XYZ (EJES DEL LÁPIZ)", self.phantom_position if self.phantom_is_fresh() else None, "m", 90)
-        vector("EXTREMO KINOVA XYZ", self.robot_position if self.robot_ready else None, "m", 142)
+        vector("CENTRO DE AGARRE XYZ", self.grasp_position if self.robot_ready else None, "m", 142)
         vector("VELOCIDAD LINEAL ENVIADA XYZ", (twist.linear.x, twist.linear.y, twist.linear.z), "m/s", 194)
         vector("VELOCIDAD ANGULAR ENVIADA XYZ", (twist.angular.x, twist.angular.y, twist.angular.z), "rad/s", 246)
         wrench = self.wrist_wrench if self.wrench_is_fresh() else None

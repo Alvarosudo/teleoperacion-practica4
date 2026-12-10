@@ -100,14 +100,14 @@ python3 control_phantom.py
 - Pulsa **T** con el botón frontal suelto, el brazo quieto y la pinza libre de
   contacto para tarar el sensor en esa orientación. Si cambia la orientación,
   también puede cambiar la componente del peso medida en la muñeca.
-- El punto blanco marca el extremo del brazo. Las vistas de la interfaz
-  indican las posiciones iniciales de los cubos. Sigue su movimiento en Gazebo.
+- El punto blanco y **centro de agarre XYZ** indican el centro entre las dos
+  mordazas. Las vistas muestran las posiciones iniciales de los cubos. Sigue
+  su movimiento en Gazebo.
 - Para recoger un cubo, desactiva el modo **solo orientación** y tara la
   fuerza antes del contacto. Abre la pinza con el botón trasero y sitúa las
   mordazas sobre el cubo. Baja despacio hasta rodearlo, suelta el botón trasero
   para cerrar la pinza y eleva el brazo. Para soltar el cubo, vuelve a pulsar
-  el botón trasero. Con la pinza orientada hacia abajo, el centro de las
-  mordazas queda por debajo del punto blanco.
+  el botón trasero.
 - Mantén el botón frontal pulsado para sentir la fuerza durante el agarre
   y la elevación. Para abrir o cerrar en el sitio, mantén el lápiz centrado
   en la posición de referencia del botón frontal.
@@ -119,7 +119,7 @@ python3 control_phantom.py
    vuelve a pulsarlo.
 2. Mantén pulsado el frontal y sube o baja el lápiz más de 5 mm desde la
    referencia. Verás variar Y en **PHANTOM XYZ**. Compara Z de **velocidad lineal enviada XYZ**
-   con la altura en **extremo Kinova XYZ**.
+   con la altura en **centro de agarre XYZ**.
 
 Si el mando vertical resulta demasiado lento, puedes duplicar su ganancia
 desde el arranque de la interfaz. El límite lineal sigue siendo 0,05 m/s y
