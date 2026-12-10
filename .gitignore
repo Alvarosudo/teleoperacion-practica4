@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+cisstLog.txt
+*.log
+.agents/
+.aws/
+.codex/

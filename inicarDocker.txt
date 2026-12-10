@@ -1,0 +1,19 @@
+sudo docker run \
+--shm-size=1g \
+--privileged \
+--ulimit memlock=-1 \
+--ulimit stack=67108864 \
+--rm \
+-it \
+--net=host \
+-e DISPLAY \
+-v /tmp/.X11-unix:/tmp/.X11-unix:rw \
+--device=/dev/ttyACM0:/dev/ttyACM0 \
+--name kinova-phantom_container \
+--cpuset-cpus=0-3 \
+-v /home/alvarosudo/Documentos/Universidad/Teleoperacion/Practicas/Practica4:/alumno \
+-v /run/udev:/run/udev \
+--gpus all \
+-e NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-all} \
+-e NVIDIA_DRIVER_CAPABILITIES=${NVIDIA_DRIVER_CAPABILITIES:-all} \
+kinova-phantom
