@@ -24,6 +24,9 @@ GRIPPER_MAX_POSITION = 0.7
 GRIPPER_MIN_COMMAND = 0.05
 GRIPPER_MAX_COMMAND = 0.95
 GRIPPER_PAD_FRAMES = ("left_inner_finger_pad", "right_inner_finger_pad")
+CUBE_POSE_TOPIC = "/world/default/dynamic_pose/info"
+CUBE_POSE_TIMEOUT = 2.0
+CUBE_MODELS = {f"cubo_{name}": (name, size, color) for name, _, _, size, color in OBJETOS}
 KEYBOARD_TRANSLATION = ((pygame.K_a, pygame.K_d), (pygame.K_s, pygame.K_w), (pygame.K_q, pygame.K_e))
 KEYBOARD_ROTATION = ((pygame.K_j, pygame.K_l), (pygame.K_k, pygame.K_i), (pygame.K_u, pygame.K_m))
 
@@ -305,6 +308,8 @@ class PhantomKinovaTeleop(Node):
         self.font = pygame.font.SysFont("DejaVu Sans Mono", 17)
         self.small_font = pygame.font.SysFont("DejaVu Sans Mono", 14)
 
+        self.cube_pose_snapshot = None
+        self.gazebo_pose_node = self.subscribe_to_gazebo()
         self.timer = self.create_timer(1.0 / self.rate_hz, self.control_loop)
 
         self.get_logger().info(f"Interfaz Kinova iniciada con {self.input_label}.")
@@ -316,7 +321,35 @@ class PhantomKinovaTeleop(Node):
                 f"{self.gripper_button_topic}: abrir al pulsar y cerrar al soltar | Esc: salir"
             )
 
+    def subscribe_to_gazebo(self):
+        try:
+            from gz.msgs10.pose_v_pb2 import Pose_V
+            from gz.transport13 import Node as GazeboNode
+
+            node = GazeboNode()
+            if node.subscribe(Pose_V, CUBE_POSE_TOPIC, self.cube_pose_callback):
+                return node
+        except (ImportError, OSError, RuntimeError) as exc:
+            self.get_logger().warning(f"Posiciones de cubos no disponibles en Gazebo Transport: {exc}")
+            return None
+
+        self.get_logger().warning(f"No se pudo suscribir a {CUBE_POSE_TOPIC} en Gazebo Transport.")
+        return None
+
     # ---------------- Callbacks ----------------
+    def cube_pose_callback(self, msg):
+        positions = {}
+        for pose in msg.pose:
+            if pose.name not in CUBE_MODELS:
+                continue
+            p = pose.position
+            xyz = (p.x, p.y, p.z)
+            if all(math.isfinite(value) for value in xyz):
+                positions[pose.name] = xyz
+
+        # Gazebo llama desde otro hilo. Publicar el mensaje completo con una sola asignación.
+        self.cube_pose_snapshot = (time.monotonic(), positions)
+
     def phantom_callback(self, msg):
         p = msg.pose.position
         o = msg.pose.orientation
@@ -626,30 +659,43 @@ class PhantomKinovaTeleop(Node):
         font = self.small_font if small else self.font
         self.screen.blit(font.render(value, True, color), (x, y))
 
-    def draw_scene(self, left, top, side):
+    def draw_scene(self, left, top, side, cube_positions, scene_status):
         width, height = 520, 265
         scale_x, scale_y = 250, 145 if side else 250
         pygame.draw.rect(self.screen, (28, 38, 51), (left, top, width, height), border_radius=8)
         origin = (left + 224, top + (235 if side else 145))
+        area = pygame.Rect(left + 8, top + 38, width - 16, height - 46)
 
         def point(x, vertical):
             return round(origin[0] + x * scale_x), round(origin[1] - vertical * scale_y)
 
-        self.text("X/Z · posiciones iniciales de los cubos" if side else "X/Y · posiciones iniciales de los cubos",
-                  left + 14, top + 12)
+        projection = "X/Z" if side else "X/Y"
+        self.text(f"{projection} · {scene_status}", left + 14, top + 12)
         pygame.draw.line(self.screen, (93, 112, 132), (left + 20, origin[1]),
                          (left + width - 18, origin[1]))
         pygame.draw.line(self.screen, (93, 112, 132), (origin[0], top + 45),
                          (origin[0], top + height - 14))
-        for index, (name, x, y, size, color) in enumerate(OBJETOS):
-            px, py = point(x - size / 2, size if side else y + size / 2)
+        clip = self.screen.get_clip()
+        self.screen.set_clip(area.clip(clip))
+        min_x, max_x = ((edge - origin[0]) / scale_x for edge in (area.left, area.right))
+        min_v, max_v = ((origin[1] - edge) / scale_y for edge in (area.bottom, area.top))
+        for index, (model, (name, size, color)) in enumerate(CUBE_MODELS.items()):
+            center = cube_positions.get(model)
+            if center is None:
+                continue
+            x, y, z = center
+            vertical = z if side else y
+            half = size / 2
+            if not (min_x - half <= x <= max_x + half and min_v - half <= vertical <= max_v + half):
+                continue
+            px, py = point(x - half, vertical + half)
             pygame.draw.rect(self.screen, color, (px, py, size * scale_x, size * scale_y), 2)
             label_y = py - 17 - 16 * (index % 2) if side else py + 4
             self.text(name, px + 3, label_y, color, small=True)
+        self.screen.set_clip(clip)
         if self.robot_ready and self.grasp_position is not None:
             x, y, z = self.grasp_position
             px, py = point(x, z if side else y)
-            area = pygame.Rect(left + 8, top + 38, width - 16, height - 46)
             pygame.draw.circle(self.screen, (240, 245, 255),
                                (clamp(px, area.left, area.right), clamp(py, area.top, area.bottom)), 5)
 
@@ -697,8 +743,19 @@ class PhantomKinovaTeleop(Node):
             delay_text += f"  /  fuerza {self.feedback_delay.delay * 1000:.0f} ms"
         self.text(delay_text, 24, 537, small=True)
         self.text(f"Ajuste por retardo {'activado' if self.delay_aware else 'desactivado'}", 24, 562, small=True)
-        self.draw_scene(554, 45, False)
-        self.draw_scene(554, 325, True)
+        snapshot = self.cube_pose_snapshot
+        cube_positions = {}
+        if self.gazebo_pose_node is None:
+            scene_status = "Gazebo Transport no disponible"
+        elif snapshot is None:
+            scene_status = "Esperando posiciones de Gazebo"
+        elif time.monotonic() - snapshot[0] > CUBE_POSE_TIMEOUT:
+            scene_status = "Sin posiciones recientes de Gazebo"
+        else:
+            cube_positions = snapshot[1]
+            scene_status = f"Cubos en Gazebo ({len(cube_positions)}/{len(CUBE_MODELS)})"
+        self.draw_scene(554, 45, False, cube_positions, scene_status)
+        self.draw_scene(554, 325, True, cube_positions, scene_status)
         if self.keyboard_mode:
             self.text("Espacio · mantener para mover     Traslación XYZ · A/D S/W Q/E", 24, 612)
             self.text("Rotación XYZ · J/L K/I U/M     O · orientación     P · posición", 24, 640)
@@ -766,6 +823,9 @@ class PhantomKinovaTeleop(Node):
         if rclpy.ok():
             self.publish_zero_twist()
             self.stop_haptics()
+        if self.gazebo_pose_node is not None:
+            self.gazebo_pose_node.unsubscribe(CUBE_POSE_TOPIC)
+            self.gazebo_pose_node = None
         pygame.quit()
         return super().destroy_node()
 
