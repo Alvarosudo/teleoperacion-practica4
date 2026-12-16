@@ -156,3 +156,9 @@ incluye ambos parámetros `-p` en la misma ejecución. Los valores activos
 aparecen en la interfaz. Usa `delay_aware:=true` para activar el ajuste de
 ganancia y filtrado con los mismos retardos. Al soltar el botón frontal se
 vacían las colas y se envían velocidad y fuerza cero de inmediato.
+
+## Vídeo demostrativo
+
+[![Ver demostración en YouTube](https://img.youtube.com/vi/nxLufvNeUSI/hqdefault.jpg)](https://youtu.be/nxLufvNeUSI)
+
+[Ver vídeo demostrativo de la teleoperación con PHANTOM Omni](https://youtu.be/nxLufvNeUSI).
