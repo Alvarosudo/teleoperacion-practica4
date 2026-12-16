@@ -184,6 +184,25 @@ python3 control_phantom.py --ros-args -p command_delay_ms:=400.0 -p delay_aware:
 python3 control_phantom.py --ros-args -p feedback_delay_ms:=400.0 -p delay_aware:=false
 ```
 
+### Pruebas con adaptación del controlador
+
+Repite la misma maniobra con cada configuración y compara el movimiento
+del brazo y la fuerza percibida con la prueba equivalente sin adaptación.
+
+```bash
+# 400 ms solo de ida
+python3 control_phantom.py --ros-args -p command_delay_ms:=400.0 -p delay_aware:=true
+
+# 400 ms solo de vuelta
+python3 control_phantom.py --ros-args -p feedback_delay_ms:=400.0 -p delay_aware:=true
+
+# 400 ms en cada sentido, primero sin adaptación y después con ella
+python3 control_phantom.py --ros-args -p command_delay_ms:=400.0 -p feedback_delay_ms:=400.0 -p delay_aware:=false
+python3 control_phantom.py --ros-args -p command_delay_ms:=400.0 -p feedback_delay_ms:=400.0 -p delay_aware:=true
+```
+
+### Qué observar en las pruebas
+
 - **Ida.** Con el botón frontal pulsado, desplaza el lápiz y vuelve al centro
   sin soltar el botón. Compara cuándo cambia la **velocidad lineal enviada**.
 - **Vuelta.** Tara la fuerza antes del contacto. Con el botón frontal
