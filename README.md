@@ -48,13 +48,15 @@ en reproducción durante la teleoperación.
 Usa la **planta (X/Y)** para alinear el punto blanco del centro de agarre
 con el cubo azul, naranja o verde. Al cerrar la pinza y levantar el brazo,
 comprueba en el **alzado (X/Z)** si el cubo sube con las mordazas. Cada
-recuadro sigue el centro del cubo y conserva su color y tamaño de referencia.
+vista proyecta la forma del cubo con la posición y la orientación de Gazebo.
+El punto claro junto a una esquina gira con el cubo y permite reconocer
+giros aunque vuelva a verse la misma silueta.
 
-`control_phantom.py` recibe las posiciones directamente de Gazebo Transport
+`control_phantom.py` recibe las poses directamente de Gazebo Transport
 en `/world/default/dynamic_pose/info`. El contador **Cubos en Gazebo (3/3)**
-indica que el último mensaje contiene posiciones válidas para los tres
-modelos definidos en `escena.py`. Si falta alguno, la interfaz dibuja solo
-los que aparecen en ese mensaje.
+indica que el último mensaje contiene poses válidas para los tres modelos
+definidos en `escena.py`. Si falta alguno, la interfaz dibuja solo los que
+aparecen en ese mensaje.
 
 | Mensaje en las vistas | Qué comprobar |
 | --- | --- |
@@ -141,7 +143,11 @@ python3 control_phantom.py
   contacto para tarar el sensor en esa orientación. Si cambia la orientación,
   también puede cambiar la componente del peso medida en la muñeca.
 - El punto blanco y **centro de agarre XYZ** indican el centro entre las dos
-  mordazas. Las vistas de planta y alzado siguen la posición de cada cubo.
+  mordazas.
+- La flecha **azul** indica hacia dónde apunta la pinza. La flecha **dorada**
+  muestra el eje de apertura de las mordazas y permite ver el giro de la
+  pinza. Cuando un eje queda casi perpendicular a una vista, **⊙** indica que
+  sale del plano hacia ti y **⊗** que entra en él.
 - Para recoger un cubo, desactiva el modo **solo orientación** y tara la
   fuerza antes del contacto. Abre la pinza con el botón trasero y sitúa las
   mordazas sobre el cubo. Baja despacio hasta rodearlo, suelta el botón trasero
@@ -225,5 +231,5 @@ teclado se omiten las conexiones con el PHANTOM.
 
 ![Nodos y temas ROS 2 del PHANTOM, la interfaz y los controladores del Kinova](Imagenes/Captura%20desde%202026-12-16%2013-51-51.png)
 
-Las posiciones de los cubos viajan por Gazebo Transport y por eso quedan
+Las poses de los cubos viajan por Gazebo Transport y por eso quedan
 fuera de este grafo de ROS 2.

@@ -24,9 +24,21 @@ GRIPPER_MAX_POSITION = 0.7
 GRIPPER_MIN_COMMAND = 0.05
 GRIPPER_MAX_COMMAND = 0.95
 GRIPPER_PAD_FRAMES = ("left_inner_finger_pad", "right_inner_finger_pad")
+GRIPPER_AXIS_LENGTH = 0.16  # m desde el centro de agarre
+GRIPPER_FORWARD_COLOR = (110, 211, 255)
+GRIPPER_OPENING_COLOR = (255, 215, 120)
 CUBE_POSE_TOPIC = "/world/default/dynamic_pose/info"
 CUBE_POSE_TIMEOUT = 2.0
 CUBE_MODELS = {f"cubo_{name}": (name, size, color) for name, _, _, size, color in OBJETOS}
+CUBE_VERTEX_SIGNS = (
+    (-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1),
+    (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1),
+)
+CUBE_FACES = (
+    ((0, 3, 7, 4), (-1, 0, 0)), ((1, 2, 6, 5), (1, 0, 0)),
+    ((0, 1, 5, 4), (0, -1, 0)), ((3, 2, 6, 7), (0, 1, 0)),
+    ((0, 1, 2, 3), (0, 0, -1)), ((4, 5, 6, 7), (0, 0, 1)),
+)
 KEYBOARD_TRANSLATION = ((pygame.K_a, pygame.K_d), (pygame.K_s, pygame.K_w), (pygame.K_q, pygame.K_e))
 KEYBOARD_ROTATION = ((pygame.K_j, pygame.K_l), (pygame.K_k, pygame.K_i), (pygame.K_u, pygame.K_m))
 
@@ -338,17 +350,23 @@ class PhantomKinovaTeleop(Node):
 
     # ---------------- Callbacks ----------------
     def cube_pose_callback(self, msg):
-        positions = {}
+        poses = {}
         for pose in msg.pose:
             if pose.name not in CUBE_MODELS:
                 continue
             p = pose.position
             xyz = (p.x, p.y, p.z)
-            if all(math.isfinite(value) for value in xyz):
-                positions[pose.name] = xyz
+            if not all(math.isfinite(value) for value in xyz):
+                continue
+            q = pose.orientation
+            try:
+                orientation = q_normalize((q.x, q.y, q.z, q.w))
+            except ValueError:
+                continue
+            poses[pose.name] = (xyz, orientation)
 
         # Gazebo llama desde otro hilo. Publicar el mensaje completo con una sola asignación.
-        self.cube_pose_snapshot = (time.monotonic(), positions)
+        self.cube_pose_snapshot = (time.monotonic(), poses)
 
     def phantom_callback(self, msg):
         p = msg.pose.position
@@ -659,7 +677,67 @@ class PhantomKinovaTeleop(Node):
         font = self.small_font if small else self.font
         self.screen.blit(font.render(value, True, color), (x, y))
 
-    def draw_scene(self, left, top, side, cube_positions, scene_status):
+    def draw_gripper_axis(self, center, axis, color, side, scale_x, scale_y):
+        x, y, z = axis
+        vertical, normal = (z, -y) if side else (y, z)
+        dx = x * GRIPPER_AXIS_LENGTH * scale_x
+        dy = -vertical * GRIPPER_AXIS_LENGTH * scale_y
+        length = math.hypot(dx, dy)
+        cx, cy = center
+
+        if length < 7:
+            # Un eje casi perpendicular se ve de punta. El signo sigue siendo visible.
+            clip = self.screen.get_clip()
+            sx = cx - 12 if cx > clip.right - 20 else cx + 12
+            sy = cy + 12 if cy < clip.top + 20 else cy - 12
+            pygame.draw.circle(self.screen, color, (sx, sy), 5, 1)
+            if normal > 0:
+                pygame.draw.circle(self.screen, color, (sx, sy), 2)
+            else:
+                pygame.draw.line(self.screen, color, (sx - 2, sy - 2), (sx + 2, sy + 2), 1)
+                pygame.draw.line(self.screen, color, (sx - 2, sy + 2), (sx + 2, sy - 2), 1)
+            return
+
+        tip_x, tip_y = cx + dx, cy + dy
+        head = min(7, 0.45 * length)
+        ux, uy = dx / length, dy / length
+        neck_x, neck_y = tip_x - head * ux, tip_y - head * uy
+        half_width = 0.58 * head
+        pygame.draw.line(self.screen, color, center, (neck_x, neck_y), 2)
+        pygame.draw.polygon(self.screen, color, (
+            (tip_x, tip_y),
+            (neck_x - half_width * uy, neck_y + half_width * ux),
+            (neck_x + half_width * uy, neck_y - half_width * ux),
+        ))
+
+    def draw_cube(self, center, orientation, size, color, side, point):
+        half = size / 2
+        center_x, center_y, center_z = center
+
+        def project(offset):
+            x, y, z = rotate_vector_by_quaternion(offset, orientation)
+            vertical = center_z + z if side else center_y + y
+            return point(center_x + x, vertical)
+
+        vertices = [project(tuple(half * sign for sign in signs)) for signs in CUBE_VERTEX_SIGNS]
+        for indices, normal in CUBE_FACES:
+            _, y, z = rotate_vector_by_quaternion(normal, orientation)
+            facing = -y if side else z
+            if facing <= 1e-8:
+                continue
+            face = [vertices[index] for index in indices]
+            fill = tuple(round(channel * (0.28 + 0.34 * facing)) for channel in color)
+            pygame.draw.polygon(self.screen, fill, face)
+            pygame.draw.polygon(self.screen, color, face, 1)
+
+        # La marca asimétrica distingue incluso giros que permutan las tres caras.
+        marker = project((0.60 * half, 0.38 * half, 0.16 * half))
+        pygame.draw.circle(self.screen, (17, 24, 34), marker, 3)
+        pygame.draw.circle(self.screen, (240, 245, 255), marker, 2)
+        horizontal, vertical = zip(*vertices)
+        return min(horizontal), min(vertical), max(horizontal)
+
+    def draw_scene(self, left, top, side, cube_poses, scene_status, gripper_axes=()):
         width, height = 520, 265
         scale_x, scale_y = 250, 145 if side else 250
         pygame.draw.rect(self.screen, (28, 38, 51), (left, top, width, height), border_radius=8)
@@ -680,24 +758,39 @@ class PhantomKinovaTeleop(Node):
         min_x, max_x = ((edge - origin[0]) / scale_x for edge in (area.left, area.right))
         min_v, max_v = ((origin[1] - edge) / scale_y for edge in (area.bottom, area.top))
         for index, (model, (name, size, color)) in enumerate(CUBE_MODELS.items()):
-            center = cube_positions.get(model)
-            if center is None:
+            pose = cube_poses.get(model)
+            if pose is None:
                 continue
+            center, orientation = pose
             x, y, z = center
             vertical = z if side else y
-            half = size / 2
-            if not (min_x - half <= x <= max_x + half and min_v - half <= vertical <= max_v + half):
+            radius = math.sqrt(3) * size / 2
+            if not (min_x - radius <= x <= max_x + radius and min_v - radius <= vertical <= max_v + radius):
                 continue
-            px, py = point(x - half, vertical + half)
-            pygame.draw.rect(self.screen, color, (px, py, size * scale_x, size * scale_y), 2)
-            label_y = py - 17 - 16 * (index % 2) if side else py + 4
-            self.text(name, px + 3, label_y, color, small=True)
-        self.screen.set_clip(clip)
+            cube_left, cube_top, cube_right = self.draw_cube(center, orientation, size, color, side, point)
+            label_width, label_height = self.small_font.size(name)
+            if side:
+                # Escalonar las etiquetas del alzado, donde se pierde la separación en Y.
+                label_x = clamp(cube_left + 3, area.left, area.right - label_width)
+                label_y = cube_top - 17 - 16 * (index % 2)
+            else:
+                label_x = cube_right + 4
+                if label_x + label_width > area.right:
+                    label_x = cube_left - 4 - label_width
+                label_y = cube_top + 4
+            label_y = clamp(label_y, area.top, area.bottom - label_height)
+            self.text(name, label_x, label_y, color, small=True)
+        marker = None
         if self.robot_ready and self.grasp_position is not None:
             x, y, z = self.grasp_position
             px, py = point(x, z if side else y)
-            pygame.draw.circle(self.screen, (240, 245, 255),
-                               (clamp(px, area.left, area.right), clamp(py, area.top, area.bottom)), 5)
+            if area.collidepoint(px, py):
+                for axis, color in gripper_axes:
+                    self.draw_gripper_axis((px, py), axis, color, side, scale_x, scale_y)
+            marker = (clamp(px, area.left, area.right), clamp(py, area.top, area.bottom))
+        self.screen.set_clip(clip)
+        if marker is not None:
+            pygame.draw.circle(self.screen, (240, 245, 255), marker, 5)
 
     def draw_interface(self, twist):
         self.screen.fill((17, 24, 34))
@@ -711,6 +804,9 @@ class PhantomKinovaTeleop(Node):
         }[self.motion_mode]
         self.text(f"{status} · {mode}", 24, 52,
                   (106, 224, 159) if active else (251, 183, 109))
+        self.text("Azul · dirección de la pinza", 568, 8, GRIPPER_FORWARD_COLOR, small=True)
+        self.text("Dorada · eje de las mordazas", 568, 25, GRIPPER_OPENING_COLOR, small=True)
+        self.text("⊙ sale  ⊗ entra", 900, 25, small=True)
 
         def vector(label, values, units, y):
             self.text(label, 24, y, (156, 179, 201), small=True)
@@ -744,7 +840,7 @@ class PhantomKinovaTeleop(Node):
         self.text(delay_text, 24, 537, small=True)
         self.text(f"Ajuste por retardo {'activado' if self.delay_aware else 'desactivado'}", 24, 562, small=True)
         snapshot = self.cube_pose_snapshot
-        cube_positions = {}
+        cube_poses = {}
         if self.gazebo_pose_node is None:
             scene_status = "Gazebo Transport no disponible"
         elif snapshot is None:
@@ -752,10 +848,16 @@ class PhantomKinovaTeleop(Node):
         elif time.monotonic() - snapshot[0] > CUBE_POSE_TIMEOUT:
             scene_status = "Sin posiciones recientes de Gazebo"
         else:
-            cube_positions = snapshot[1]
-            scene_status = f"Cubos en Gazebo ({len(cube_positions)}/{len(CUBE_MODELS)})"
-        self.draw_scene(554, 45, False, cube_positions, scene_status)
-        self.draw_scene(554, 325, True, cube_positions, scene_status)
+            cube_poses = snapshot[1]
+            scene_status = f"Cubos en Gazebo ({len(cube_poses)}/{len(CUBE_MODELS)})"
+        gripper_axes = ()
+        if self.robot_ready and self.robot_orientation is not None:
+            gripper_axes = (
+                (rotate_vector_by_quaternion((0, 0, 1), self.robot_orientation), GRIPPER_FORWARD_COLOR),
+                (rotate_vector_by_quaternion((1, 0, 0), self.robot_orientation), GRIPPER_OPENING_COLOR),
+            )
+        self.draw_scene(554, 45, False, cube_poses, scene_status, gripper_axes)
+        self.draw_scene(554, 325, True, cube_poses, scene_status, gripper_axes)
         if self.keyboard_mode:
             self.text("Espacio · mantener para mover     Traslación XYZ · A/D S/W Q/E", 24, 612)
             self.text("Rotación XYZ · J/L K/I U/M     O · orientación     P · posición", 24, 640)
